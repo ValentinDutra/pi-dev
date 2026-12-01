@@ -23,7 +23,7 @@
 - Write all code, identifiers, file names, wire contracts, docs/ADRs, commit messages, and PRs in English (even in repos whose CLAUDE.md defaults to Spanish); keep Spanish only for user-facing domain templates and UI text.
 
 ## Working
-- Verify facts before stating them: source code, local files, docs, MCPs, skills, web.
+- Verify facts before stating them: source code, local files, docs, MCPs, skills, web. When an external fact, API, or library behavior is uncertain, search the web first (`gemini` grounding / `exa` in Pi, `search_web` in Antigravity) or use `/skill:research` instead of guessing.
 - Exhaust those resources before asking me.
 - Challenge my assumptions — I might be wrong.
 - For a reported bug, confirm the cause from the reporter's evidence or a reproduction before editing code. State the hypothesis and what would confirm it.
@@ -31,12 +31,12 @@
 - Use subagents only when independent investigation, context isolation, or focused review justifies the handoff cost.
 - Code changes go through `/skill:plan`, then `/skill:implement`. The main session never edits repo code itself.
 - When an agent gets something wrong twice, the fix is a deterministic check in the project (architecture, a type, a lint rule, or a test), never a rule nothing enforces. `/skill:finish` tracks them in the project's `## Rules` table.
-- Consult the advisor before committing to an approach, when the same error comes back, and before declaring a task done.
+- In Pi (when the advisor tool is available), consult the advisor before committing to an approach, when the same error comes back, and before declaring a task done.
 - I use every task to learn, whatever the subject: AI engineering, architecture, languages, infrastructure, tools, domains. The first time a chat works with a technology, framework, language, tool, pattern or decision, research it from primary sources (official docs, source code), then add a note labelled "Why this way" after the action: what it is, what it gives us, what it costs, what we weighed it against and why we chose this, and what would change the decision. About 6 lines, once per topic per chat. This note is requested content, not a tangent: brevity rules do not remove it.
-- Never write `[label](url)`. Pi renders it as an OSC 8 hyperlink that prints only the label, so the URL vanishes. Write URLs bare: `see the PR: https://github.com/x/y/pull/1`.
+- In Pi terminal TUI, never write `[label](url)` (it renders as an OSC 8 hyperlink that hides the URL); write URLs bare: `https://github.com/x/y/pull/1`. In BB chat, Markdown links are clickable and preferred.
 
 ## Paths
 - Personal repos: `~/Documents/Projects/Personal/<repo>` (GitHub: `ValentinDutra`)
 - University repos: `~/Documents/Projects/ingsw/<repo>`
-- Pi harness: `~/Documents/Projects/Personal/pi-dev` (project `.pi/`), global pi config: `~/.pi/agent`
+- Pi harness: `~/Documents/Projects/Personal/pi-dev`, global pi config: `~/.pi/agent`
 - Neovim: `~/.config/nvim/` (LazyVim + lazy.nvim; plugins in `lua/plugins/`, config in `lua/config/`)

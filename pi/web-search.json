@@ -1,6 +1,7 @@
 {
+  "allowBrowserCookies": true,
   "searchRouting": {
-    "providers": ["exa", "duckduckgo", "keenable"],
+    "providers": ["gemini", "exa", "duckduckgo", "keenable"],
     "fallbackOn": ["transient", "quota", "network", "invalid-response"]
   }
 }
