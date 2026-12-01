@@ -14,7 +14,8 @@
 - Never reference a PR by shorthand like `ValentinDutra/defensa-sync#12`. Always write the full URL: https://github.com/ValentinDutra/defensa-sync/pull/12
 
 ## Code
-- Follow YAGNI.
+- Follow KISS (Keep It Stupid Simple) and YAGNI (You Aren't Gonna Need It).
+- Design and build to be good enough for today, not for hypothetical future needs. When a future non-functional requirement matters (e.g., higher concurrent traffic), simulate load to find real bottlenecks instead of pre-optimizing on speculation.
 - No abbreviated variable names.
 - Prefer self-documenting code. Comment only what the code cannot state: external library behavior, upstream data guarantees, non-obvious constraints.
 - Never put a rejected alternative or reasoning about non-existent code in a comment or docstring. That belongs in the commit message or PR description.
