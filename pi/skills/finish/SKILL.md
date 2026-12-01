@@ -7,9 +7,12 @@ description: Close out a task once its PR is up. Turn repeated agent mistakes in
 
 Run in the main session that drove the task, after `/skill:create-pr`.
 
-## 1. Check the PR
+## 1. Check the PR (and milestone detection)
 
-`gh pr view <branch> --json url,state` must show an open PR. If it does not, stop: the user runs `/skill:create-pr` first.
+1. Detect if this task belongs to a milestone: check for `Milestone:` in the plan header, or search `~/.pi/agent/plans/<repo>/milestone-*.md` for the current branch.
+   - **Standalone task:** run steps below for this single task.
+   - **Milestone task:** offer to close either this task alone or all approved `pr-open` tasks in the milestone in one batch (combining worktree/thread cleanup and a single Toggl block).
+2. `gh pr view <branch> --json url,state` must show an open PR for each task being closed. If it does not, stop: the user runs `/skill:create-pr` first.
 
 ## 2. Make repeated mistakes impossible
 
@@ -38,8 +41,9 @@ The project's `AGENTS.md` (or the module's `CLAUDE.md` when working in a shared 
 2. Preview: `~/.pi/agent/bin/toggl-log.mjs --description "<plan title, in English>" --hours <hours> --from <Started: date> --dry-run`. The plan title is its `# Title` line. Without a `Started:` line, omit `--from`; it defaults to today. The script fills weekdays to 8 hours from 08:00 and continues on the next weekday.
 3. Show the preview, wait for approval, then run the same command without `--dry-run`.
 
-## 5. Delete the plan
+## 5. Delete the plan and update milestone
 
-Delete the plan file in `~/.pi/agent/plans/<repo>/`. Delete that directory if it is now empty.
+1. Delete the finished task's plan file in `~/.pi/agent/plans/<repo>/`. Delete that directory if it is now empty.
+2. If part of a milestone, update the task's row (`pr-open` / `merged` and PR URL) in `milestone-<slug>.md`, and note any child stacked branches that will need a rebase once this PR merges. Delete the milestone file only once every task in it is merged.
 
-Report what was removed, the hours logged in Toggl, and the PR URL.
+Report what was removed, the hours logged in Toggl, and the PR URL(s).

@@ -30,7 +30,9 @@ Turn a settled approach into the simplest plan that meets the goal. The implemen
 
 Repo: <absolute path of the main checkout>
 Branch: <feature branch to create>
-Base: <base branch, usually main>
+Base: <base branch, usually main; or parent branch in a stacked PR>
+Milestone: <optional path to ~/.pi/agent/plans/<repo>/milestone-<slug>.md>
+Model: <optional: opus — set only for hard algorithmic, concurrency, or cross-module tasks; omit to use default implementer>
 
 ## Goal
 <What we are doing, why, and what is true when it is done.>

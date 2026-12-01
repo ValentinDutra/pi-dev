@@ -9,10 +9,10 @@ Create or update a PR for the current branch.
 
 ## Procedure
 
-1. **Gather context thoroughly:**
-   - `git log main..HEAD --oneline` to see all commits on the branch.
-   - `git diff main...HEAD --stat` for a high-level view of what changed.
-   - `git diff main...HEAD` to read the actual diff (skim large diffs, focus on key files).
+1. **Gather context thoroughly** (let `<base>` be the plan's `Base:` branch, defaulting to `main`):
+   - `git log <base>..HEAD --oneline` to see all commits on the branch.
+   - `git diff <base>...HEAD --stat` for a high-level view of what changed.
+   - `git diff <base>...HEAD` to read the actual diff (skim large diffs, focus on key files).
    - If commits reference issues (e.g., `#1234`, `Fixes #567`), **read those issues with `gh issue view`** to understand the real motivation.
    - If updating an existing PR, read the current title and body with `gh pr view`.
    - Check the branch name — it often encodes intent (e.g., `fix/null-email-crash`, `feat/pagination`).
@@ -25,7 +25,7 @@ Create or update a PR for the current branch.
 
 4. **Create or update:**
    - Write the body to a temp file and pass it with `--body-file`. macOS bash breaks on an apostrophe inside `--body "$(cat <<'EOF' … EOF)"` (`unexpected EOF while looking for matching '`), and PR bodies are full of them ("Juan's", "doesn't").
-   - New PR: `gh pr create --title "..." --body-file /tmp/pr-body.md`
+   - New PR: `gh pr create --draft --assignee @me --base <base> --title "..." --body-file /tmp/pr-body.md` (omit `--base` if `<base>` is `main`).
    - Update existing: `gh pr edit --title "..." --body-file /tmp/pr-body.md`
    - **Demo video, on every PR that changes something that runs:** record a short video, under 1 minute, that
      shows what this PR implements, one caption per step. If the full flow

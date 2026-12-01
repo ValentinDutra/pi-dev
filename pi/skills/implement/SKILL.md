@@ -9,16 +9,16 @@ The main session orchestrates. It never edits code in the worktree; the implemen
 
 ## 1. Prepare the worktree
 
-1. Find the plan: the argument, else ask which file in `~/.pi/agent/plans/<repo>/`. Read it. Its header names `Repo`, `Branch` and `Base`.
+1. Find the plan: the argument, else ask which file in `~/.pi/agent/plans/<repo>/`. Read it. Its header names `Repo`, `Branch`, `Base`, and optionally `Milestone` and `Model`.
 2. Get a worktree for `Branch` at `<repo parent>/<repo name>-<branch with / replaced by ->`, following the Git rules in `AGENTS.md`:
    - A worktree for the branch exists: reuse it.
    - The branch exists only on the remote: `git -C <repo> fetch origin <branch>`, then `git -C <repo> worktree add <path> <branch>`.
-   - Otherwise fast-forward `Base` and create the branch from it.
+   - If `Base` is `main`, fast-forward `main` first and branch from it. If `Base` is a parent feature branch (stacked PR), branch directly from that local/fetched `Base` branch without touching `main`.
    - For Node/Next.js worktrees on macOS APFS, symlink `node_modules` for Vitest/`tsc`, or use a copy-on-write clone (`cp -Rc`) temporarily when running `next build` (Turbopack rejects symlinks pointing outside the project root).
 
 ## 2. Start the implementer
 
-If the plan header has no `Started:` line, add `Started: <local time, YYYY-MM-DD HH:MM>` under `Base:`. `/skill:finish` logs the task's hours in Toggl from it.
+If the plan header has no `Started:` line, add `Started: <local time, YYYY-MM-DD HH:MM>` under `Base:`. `/skill:finish` logs the task's hours in Toggl from it. If the plan sets `Model: opus`, pass `model: "claude-bridge/claude-opus-5-5"` to the `subagent` call; otherwise omit `model` so `implementer.md`'s default applies.
 
 ```
 subagent({
