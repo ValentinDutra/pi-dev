@@ -1,7 +1,8 @@
 {
-  "allowBrowserCookies": true,
+  "geminiApiKey": "!security find-generic-password -s gemini-api -w",
+  "allowBrowserCookies": false,
   "searchRouting": {
-    "providers": ["gemini", "exa", "duckduckgo", "keenable"],
+    "providers": ["exa", "duckduckgo", "keenable", "gemini"],
     "fallbackOn": ["transient", "quota", "network", "invalid-response"]
   }
 }
