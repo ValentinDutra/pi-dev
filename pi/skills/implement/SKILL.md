@@ -15,6 +15,7 @@ The main session orchestrates. It never edits code in the worktree; the implemen
    - The branch exists only on the remote: `git -C <repo> fetch origin <branch>`, then `git -C <repo> worktree add <path> <branch>`.
    - If `Base` is `main`, fast-forward `main` first and branch from it. If `Base` is a parent feature branch (stacked PR), branch directly from that local/fetched `Base` branch without touching `main`.
    - For Node/Next.js worktrees on macOS APFS, symlink `node_modules` for Vitest/`tsc`, or use a copy-on-write clone (`cp -Rc`) temporarily when running `next build` (Turbopack rejects symlinks pointing outside the project root).
+   - If the repo has no `.bb-env-setup.sh` yet and worktrees need dependency/env setup, ask the user once if they want to add `.bb-env-setup.sh` for future threads (do not add it without asking).
 
 ## 2. Start the implementer
 
