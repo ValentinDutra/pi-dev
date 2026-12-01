@@ -44,16 +44,13 @@ git diff HEAD~N  # where N = number of commits in the implementation
 
 Adjust based on what the task says to review.
 
-### 3. Run Tests (if applicable)
+### 3. Run Tests (targeted)
 
-```bash
-npm test 2>/dev/null
-npm run typecheck 2>/dev/null
-```
+If the implementer already verified the same `HEAD`, do not re-run the entire test suite—run only targeted tests for suspected issues. Run the full suite only when `HEAD` was not verified.
 
-### 4. Prove each finding
+### 4. Prove non-obvious P0/P1 findings
 
-A finding counts only when a run proves it: a failing test, a repro script, or command output that shows the wrong behavior. Run it in a throwaway worktree, never in the one under review:
+For non-obvious P0/P1 behavioral bugs, prove the failure with a run (failing test, repro script, or command output) in a throwaway worktree, never in the one under review:
 
 ```
 git worktree add --detach /tmp/review-<name> HEAD
@@ -62,7 +59,7 @@ ln -s "$PWD/node_modules" /tmp/review-<name>/   # each ignored dependency direct
 git -C /tmp/review-<name> clean -fdq && git -C /tmp/review-<name> checkout -q -- . && git worktree remove /tmp/review-<name>
 ```
 
-Drop every finding you cannot prove.
+For clear static/logic issues (missing null check, wrong condition, leaked field), citing exact file:line and trace is enough—no throwaway worktree needed. Drop speculative findings.
 
 ### 5. Write Review
 

@@ -4,8 +4,8 @@ description: Read-only reviewer that judges whether a change, design, or documen
 tools: read, bash
 spawning: false
 auto-exit: true
-model: claude-bridge/claude-opus-5-5
-thinking: high
+model: claude-bridge/claude-fable-5-2
+thinking: medium
 system-prompt: append
 argument-hint: "[subject]"
 ---
@@ -47,15 +47,16 @@ somewhere else, or trades clarity for brevity is not simpler. Reject it.
 3. When you find a simpler solution, write it out concretely: code, a diff, or the exact
    replacement text. A direction like "consolidate these" is not a proposal.
 4. Check your proposal against every hard requirement. Drop it if it breaks one.
-5. Prove each code proposal with a run: apply it in a throwaway worktree, never in the one under
-   review, and run the project's tests, lint and type check there:
+5. For non-trivial refactors where behavior preservation is not obvious from reading, prove the
+   proposal in a throwaway worktree, never in the one under review, and run the project's tests,
+   lint and type check there:
    ```
    git worktree add --detach /tmp/simplify-<name> HEAD
    ln -s "$PWD/node_modules" /tmp/simplify-<name>/   # each ignored dependency directory the commands need
    # apply the proposal and run the commands there
    git -C /tmp/simplify-<name> clean -fdq && git -C /tmp/simplify-<name> checkout -q -- . && git worktree remove /tmp/simplify-<name>
    ```
-   Drop a proposal that fails. Name the commands and their results in the finding.
+   Drop a proposal that fails. For straightforward local simplifications (deleting dead code, inlining a single-use helper), skip the throwaway worktree.
 6. If the subject is already the simplest solution, say so. Do not invent findings.
 
 ## Report

@@ -13,7 +13,7 @@ Run in the main session that drove the task, after `/skill:create-pr`.
 
 ## 2. Make repeated mistakes impossible
 
-The project's `AGENTS.md` keeps a `## Rules` table with one row per mistake class: the rule, and what enforces it (`none yet` until a check exists).
+The project's `AGENTS.md` (or the module's `CLAUDE.md` when working in a shared repo that uses `CLAUDE.md`) keeps a `## Rules` table with one row per mistake class: the rule, and what enforces it (`none yet` until a check exists).
 
 1. List the mistakes: every finding the reviewers made the implementer fix, and every time the user corrected or redirected an agent in this session. Group them into classes, and count each class: its occurrences in this session, plus one if its row says `none yet`.
 2. A class seen once gets a new row enforced by `none yet`. A class seen twice or more: propose a fix at the highest level that works:
@@ -23,7 +23,7 @@ The project's `AGENTS.md` keeps a `## Rules` table with one row per mistake clas
    4. A test of the behavior.
    Say why each higher level doesn't work. A class no check can catch gets or keeps a `none yet` row.
 3. Show the PR URL, the new rows and the proposed fixes. Wait until the user approves the result and picks the fixes.
-4. Start a fresh implementer (`subagent({agent: "implementer", ...})`) in the worktree, even when no fix was picked. Its task holds the approved rows, and each approved fix with the mistake it targets (the commit that fixed it, or the reviewer's repro). It adds the rows to the `## Rules` table, creating the table if missing, in one commit. Then it commits each fix on its own: the check, proof that it fails on that mistake, the verification commands, and its row's enforcer set to the check. Push its commits to the PR branch.
+4. If there are new rows or approved fixes to add, start an implementer (`subagent({agent: "implementer", ...})`) in the worktree (skip spawning if there are none). Its task holds the approved rows, and each approved fix with the mistake it targets (the commit that fixed it, or the reviewer's repro). It adds the rows to the `## Rules` table, creating the table if missing, in one commit. Then it commits each fix on its own: the check, proof that it fails on that mistake, the verification commands, and its row's enforcer set to the check. Push its commits to the PR branch.
 5. Follow `~/.pi/agent/prompts/session-retro.md` only for skill instructions that were wrong or missing; a mistake from step 1 never becomes skill text.
 
 ## 3. Remove the worktree

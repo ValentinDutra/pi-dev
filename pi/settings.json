@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.2.0",
+  "lastChangelogVersion": "1.6.0",
   "packages": [
     "npm:pi-claude-bridge",
     "npm:pi-web-access",
@@ -9,7 +9,7 @@
   ],
   "defaultProvider": "claude-bridge",
   "defaultModel": "claude-opus-5-5",
-  "defaultThinkingLevel": "high",
+  "defaultThinkingLevel": "medium",
   "theme": "minimal",
   "tuiMode": "fullscreen",
   "fullscreenScrollbar": "auto",
@@ -27,7 +27,10 @@
     "model": {
       "provider": "claude-bridge",
       "id": "claude-haiku-5-5",
-      "thinking": "high"
+      "thinking": "low"
     }
+  },
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.40.0"
   }
 }

@@ -14,6 +14,7 @@ The main session orchestrates. It never edits code in the worktree; the implemen
    - A worktree for the branch exists: reuse it.
    - The branch exists only on the remote: `git -C <repo> fetch origin <branch>`, then `git -C <repo> worktree add <path> <branch>`.
    - Otherwise fast-forward `Base` and create the branch from it.
+   - For Node/Next.js worktrees on macOS APFS, symlink `node_modules` for Vitest/`tsc`, or use a copy-on-write clone (`cp -Rc`) temporarily when running `next build` (Turbopack rejects symlinks pointing outside the project root).
 
 ## 2. Start the implementer
 
@@ -30,17 +31,19 @@ subagent({
 
 End the turn. The result arrives as a message with a `Session:` line; keep that path.
 
-## 3. Start both reviewers as soon as the implementer reports
+## 3. Start reviewers as soon as the implementer reports
 
 - **Blocked:** show the implementer's question and stop.
-- **Done:** spawn both reviewers in parallel right away, before replying. Give them the requirements, not the implementer's report:
+- **Done:** spawn reviewers in parallel right away, before replying. Give them the requirements, not the implementer's report.
+  - **Fast lane:** if the diff touches ≤2 files with a clear, bounded scope (e.g. small bugfix or helper), run only `reviewer` and skip `simplify-reviewer`.
+  - **Full review:** otherwise run both `reviewer` and `simplify-reviewer` in parallel.
 
 ```
 subagent({
   name: "reviewer",
   agent: "reviewer",
   cwd: "<worktree>",
-  task: "Subject: the branch diff, `git diff <base>...HEAD`. Requirements: the Goal and Out of scope sections of <plan path>."
+  task: "Subject: the branch diff, `git diff <base>...HEAD`. Requirements: the Goal and Out of scope sections of <plan path>. The implementer already verified HEAD; run only targeted tests for findings."
 })
 subagent({
   name: "simplify-reviewer",
@@ -52,19 +55,18 @@ subagent({
 
 ## 4. Fix every finding, up to 3 rounds
 
-1. When both reviewers report, give every finding to a fresh implementer. If a finding contradicts a decision the user made, ask the user about that one instead of sending it.
+1. When reviewers report, record the current `HEAD` commit (`<pre-fix>`) and resume the existing implementer (`subagent_resume` with the `Session:` path) so it keeps its warm context and prompt cache. If a finding contradicts a decision the user made, ask the user about that one instead of sending it. Spawn a fresh implementer only if the previous session is unavailable or compacted.
 
 ```
-subagent({
-  name: "implementer",
-  agent: "implementer",
-  cwd: "<worktree>",
-  task: "Plan: <plan path>\nWorktree: <worktree>\nBase branch: <base>\nThe plan is implemented on this branch. Apply these review findings: <every finding with its proof, written out>\nThe previous implementer reported: <its final message>"
+subagent_resume({
+  sessionPath: "<Session path>",
+  message: "Apply these review findings: <every finding with its proof, written out>. Run the verification commands, then commit."
 })
 ```
 
-   Resume the previous implementer instead (`subagent_resume` with the `Session:` path from its result) only when the fix needs context it built that its report does not carry and that is costly to rebuild.
-2. When it reports, review again (step 3). Stop when both reviews have no findings, or after the third fix, then go to step 5.
+2. When it reports:
+   - If the previous round only had trivial/P2 findings and verification passed, stop and go to step 5.
+   - Otherwise re-run **only** the reviewer(s) that reported findings, passing `git diff <pre-fix>..HEAD` instead of the full branch diff. Stop when no findings remain, or after the third fix, then go to step 5.
 3. Show the user the commits, the verification results, and each round's findings with how they were fixed.
 
 ## 5. Close out
