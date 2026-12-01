@@ -8,7 +8,7 @@ Spin up a **background agent** to do the research, so you keep working while it 
 ## Search provider priority
 
 - **Antigravity (`agy`):** use built-in `search_web` (Google Search grounding via Google Pro).
-- **Pi:** use `web_search` with `gemini` first (Google Search grounding via `allowBrowserCookies` / `/google-account`), falling back automatically to `exa` → `duckduckgo` → `keenable`.
+- **Pi:** use `agy_search` first (Google Search grounding via local `agy` CLI + Google Pro), falling back to `web_search` (`exa` → `duckduckgo` → `keenable`) if `agy_search` is unavailable.
 
 ## Job
 

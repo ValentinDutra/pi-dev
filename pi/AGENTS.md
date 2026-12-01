@@ -23,7 +23,7 @@
 - Write all code, identifiers, file names, wire contracts, docs/ADRs, commit messages, and PRs in English (even in repos whose CLAUDE.md defaults to Spanish); keep Spanish only for user-facing domain templates and UI text.
 
 ## Working
-- Verify facts before stating them: source code, local files, docs, MCPs, skills, web. When an external fact, API, or library behavior is uncertain, search the web first (`gemini` grounding / `exa` in Pi, `search_web` in Antigravity) or use `/skill:research` instead of guessing.
+- Verify facts before stating them: source code, local files, docs, MCPs, skills, web. When an external fact, API, or library behavior is uncertain, search the web first (`agy_search` in Pi for Google Search grounding with fallback to `web_search`; `search_web` in Antigravity) or use `/skill:research` instead of guessing.
 - Exhaust those resources before asking me.
 - Challenge my assumptions — I might be wrong.
 - For a reported bug, confirm the cause from the reporter's evidence or a reproduction before editing code. State the hypothesis and what would confirm it.
