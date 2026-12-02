@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import {
+import accountFailover, {
 	findSonnetModel,
 	isAvailable,
 	modelFamily,
@@ -214,5 +217,244 @@ describe("findSonnetModel", () => {
 		);
 		assert.deepEqual(found, { provider: "claude-bridge", id: "claude-sonnet-6" });
 		assert.equal(findSonnetModel("openai", () => undefined, () => models), undefined);
+	});
+});
+
+type FakeModel = { provider: string; id: string };
+
+function errorEvent(errorMessage: string) {
+	return {
+		messages: [{ role: "assistant", stopReason: "error", errorMessage }],
+	};
+}
+
+function createHarness(
+	initialAccount = "team",
+	order?: readonly string[],
+) {
+	const dir = mkdtempSync(join(tmpdir(), "account-failover-test-"));
+	const authPath = join(dir, "auth.json");
+	const statePath = join(dir, "account-failover.json");
+	const models: FakeModel[] = [
+		{ provider: "claude-bridge", id: "claude-opus-5-5" },
+		{ provider: "claude-bridge", id: "claude-sonnet-5-5" },
+	];
+
+	const writeAccount = (account: string) => {
+		writeFileSync(authPath, JSON.stringify({ "claude-bridge": { account } }));
+	};
+	writeAccount(initialAccount);
+
+	const initialTime = new Date(2026, 11, 2, 14, 0, 0).getTime();
+	let currentTime = initialTime;
+	const switches: string[] = [];
+	const modelChanges: string[] = [];
+	const notifications: Array<{ message: string; type?: string }> = [];
+	const sentMessages: string[] = [];
+	const handlers: Record<string, Array<(event: any, context: any) => Promise<void> | void>> = {};
+
+	const context = {
+		model: models[0] as FakeModel | undefined,
+		modelRegistry: {
+			find: (provider: string, id: string) =>
+				models.find((model) => model.provider === provider && model.id === id),
+			getAll: () => models,
+		},
+		ui: {
+			notify: (message: string, type?: string) => {
+				notifications.push({ message, type });
+			},
+		},
+	};
+
+	const fakePi: any = {
+		on: (event: string, handler: (event: any, context: any) => Promise<void> | void) => {
+			(handlers[event] ??= []).push(handler);
+			return () => {};
+		},
+		setModel: async (model: FakeModel) => {
+			context.model = model;
+			modelChanges.push(model.id);
+			return true;
+		},
+		sendUserMessage: (content: string) => {
+			sentMessages.push(content);
+		},
+	};
+
+	accountFailover(fakePi, {
+		order,
+		authPath,
+		statePath,
+		hasSwitcher: () => true,
+		switchAccount: (account: string) => {
+			switches.push(account);
+			writeAccount(account);
+		},
+		now: () => currentTime,
+	});
+
+	const emit = async (eventName: string, event: any = {}) => {
+		for (const handler of handlers[eventName] ?? []) {
+			await handler(event, context);
+		}
+	};
+
+	return {
+		now: initialTime,
+		context,
+		emit,
+		notifications,
+		modelChanges,
+		sentMessages,
+		switches,
+		setNow: (value: number) => {
+			currentTime = value;
+		},
+		readState: () => JSON.parse(readFileSync(statePath, "utf8")),
+		writeState: (state: { limitedUntil: Record<string, number> }) => {
+			writeFileSync(statePath, JSON.stringify(state));
+		},
+		cleanup: () => rmSync(dir, { recursive: true, force: true }),
+	};
+}
+
+describe("account-failover hooks", () => {
+	it("records family-specific limits under <account>:<family> and switches to another account for opus", async () => {
+		const harness = createHarness("team");
+		try {
+			await harness.emit(
+				"agent_end",
+				errorEvent("Claude quota exceeded — rate limit (seven_day_fable) — resets 5:00:00 AM: You've hit your limit · resets Dec 4, 5am"),
+			);
+			await harness.emit("agent_settled", { aborted: false });
+
+			const state = harness.readState();
+			assert.equal(typeof state.limitedUntil["team:opus"], "number");
+			assert.equal(state.limitedUntil.team, undefined);
+			assert.deepEqual(harness.switches, ["personal"]);
+			assert.deepEqual(harness.modelChanges, []);
+			assert.deepEqual(harness.sentMessages, ["Continue exactly where you left off."]);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("falls back to sonnet via setModel and retries when both accounts hit opus limits", async () => {
+		const harness = createHarness("team");
+		try {
+			await harness.emit(
+				"agent_end",
+				errorEvent("Claude quota exceeded — rate limit (seven_day_opus) — resets 5:00:00 AM: You've hit your limit · resets Dec 4, 5am"),
+			);
+			await harness.emit("agent_settled", { aborted: false });
+			await harness.emit("before_agent_start");
+
+			await harness.emit(
+				"agent_end",
+				errorEvent("Claude quota exceeded — rate limit (seven_day_fable) — resets 5:00:00 AM: You've hit your limit · resets Dec 4, 5am"),
+			);
+			await harness.emit("agent_settled", { aborted: false });
+
+			assert.deepEqual(harness.switches, ["personal", "team"]);
+			assert.deepEqual(harness.modelChanges, ["claude-sonnet-5-5"]);
+			assert.equal(harness.sentMessages.length, 2);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("keeps sonnet while opus is still limited and restores preferredModel in before_agent_start once an account recovers", async () => {
+		const harness = createHarness("team");
+		try {
+			harness.writeState({ limitedUntil: { "personal:opus": harness.now + 3_600_000 } });
+
+			await harness.emit(
+				"agent_end",
+				errorEvent("Claude quota exceeded — rate limit (seven_day_opus) — resets 5:00:00 AM: You've hit your limit · resets Dec 4, 5am"),
+			);
+			await harness.emit("agent_settled", { aborted: false });
+			assert.equal(harness.context.model?.id, "claude-sonnet-5-5");
+
+			// Still limited on both accounts -> stay on Sonnet
+			await harness.emit("before_agent_start");
+			assert.equal(harness.context.model?.id, "claude-sonnet-5-5");
+
+			// Personal Opus limit expires while team Opus is still limited -> switch to personal & restore Opus
+			harness.setNow(harness.now + 3_600_000);
+			await harness.emit("before_agent_start");
+			assert.deepEqual(harness.switches, ["personal"]);
+			assert.deepEqual(harness.modelChanges, ["claude-sonnet-5-5", "claude-opus-5-5"]);
+
+			// Cleared preferredModel does not re-trigger setModel on next prompt
+			await harness.emit("before_agent_start");
+			assert.equal(harness.modelChanges.length, 2);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("proactively falls back to sonnet in before_agent_start when no account can serve opus, and restores later", async () => {
+		const harness = createHarness("personal");
+		try {
+			harness.writeState({
+				limitedUntil: { "team:opus": harness.now + 3_600_000, "personal:opus": harness.now + 7_200_000 },
+			});
+
+			await harness.emit("before_agent_start");
+			assert.deepEqual(harness.switches, ["team"]);
+			assert.equal(harness.context.model?.id, "claude-sonnet-5-5");
+
+			harness.setNow(harness.now + 3_600_000);
+			await harness.emit("before_agent_start");
+			assert.equal(harness.context.model?.id, "claude-opus-5-5");
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("records account-wide limits under <account> and notifies error when all accounts are exhausted", async () => {
+		const harness = createHarness("team");
+		try {
+			const fiveHourError = errorEvent("Claude quota exceeded — rate limit (five_hour) — resets 5:00:00 PM: You've hit your limit · resets 5pm");
+
+			await harness.emit("agent_end", fiveHourError);
+			await harness.emit("agent_settled", { aborted: false });
+			assert.equal(typeof harness.readState().limitedUntil.team, "number");
+			assert.equal(harness.readState().limitedUntil["team:opus"], undefined);
+			assert.equal(harness.sentMessages.length, 1);
+
+			await harness.emit("agent_end", fiveHourError);
+			await harness.emit("agent_settled", { aborted: false });
+			assert.equal(harness.notifications.at(-1)?.type, "error");
+			assert.equal(harness.sentMessages.length, 1);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("resets retry budget after prompt settles so a later prompt can fail over again", async () => {
+		const harness = createHarness("team", ["team"]);
+		try {
+			const opusError = errorEvent("Claude quota exceeded — rate limit (seven_day_opus) — resets 5:00:00 PM: hit limit");
+			const fiveHourError = errorEvent("Claude quota exceeded — rate limit (five_hour) — resets 5:00:00 PM: hit limit");
+
+			await harness.emit("agent_end", opusError);
+			await harness.emit("agent_settled", { aborted: false });
+			assert.equal(harness.sentMessages.length, 1);
+
+			await harness.emit("agent_end", fiveHourError);
+			await harness.emit("agent_settled", { aborted: false });
+			assert.equal(harness.sentMessages.length, 1);
+
+			// After both limits expire, the next prompt can fall back again.
+			harness.setNow(harness.now + 4 * 3_600_000);
+			await harness.emit("before_agent_start");
+			await harness.emit("agent_end", opusError);
+			await harness.emit("agent_settled", { aborted: false });
+			assert.equal(harness.sentMessages.length, 2);
+		} finally {
+			harness.cleanup();
+		}
 	});
 });

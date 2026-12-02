@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -64,23 +64,32 @@ export function parseLimitScope(errorMessage: string, currentModelId?: string): 
 	return "all";
 }
 
-type State = FailoverState;
+export type FailoverOptions = {
+	order?: readonly string[];
+	authPath?: string;
+	statePath?: string;
+	hasSwitcher?: () => boolean;
+	switchAccount?: (account: string) => void;
+	now?: () => number;
+};
 
-function loadState(): State {
+function loadState(statePath: string): FailoverState {
 	try {
-		return JSON.parse(readFileSync(STATE, "utf8"));
-	} catch {
-		return { limitedUntil: {} };
-	}
+		const parsed = JSON.parse(readFileSync(statePath, "utf8"));
+		if (parsed && typeof parsed.limitedUntil === "object" && parsed.limitedUntil !== null) {
+			return { limitedUntil: parsed.limitedUntil };
+		}
+	} catch {}
+	return { limitedUntil: {} };
 }
 
-function saveState(s: State): void {
-	writeFileSync(STATE, JSON.stringify(s, null, 2));
+function saveState(statePath: string, state: FailoverState): void {
+	writeFileSync(statePath, JSON.stringify(state, null, 2));
 }
 
-function activeAccount(): string | undefined {
+function activeAccount(authPath: string): string | undefined {
 	try {
-		return JSON.parse(readFileSync(AUTH, "utf8"))["claude-bridge"]?.account;
+		return JSON.parse(readFileSync(authPath, "utf8"))["claude-bridge"]?.account;
 	} catch {
 		return undefined;
 	}
@@ -222,48 +231,135 @@ export function findSonnetModel<T extends { provider: string; id: string }>(
 	return candidates[0];
 }
 
-function available(s: State, name: string): boolean {
-	return (s.limitedUntil[name] ?? 0) <= Date.now();
-}
+type RegisteredModel = Parameters<ExtensionAPI["setModel"]>[0];
 
-export default function (pi: ExtensionAPI) {
-	if (!existsSync(SWITCH)) return;
+export default function accountFailover(pi: ExtensionAPI, options: FailoverOptions = {}) {
+	const order = options.order ?? ORDER;
+	const authPath = options.authPath ?? AUTH;
+	const statePath = options.statePath ?? STATE;
+	const hasSwitcher = options.hasSwitcher ?? (() => existsSync(SWITCH));
+	const switchAccount = options.switchAccount ?? switchTo;
+	const getNow = options.now ?? (() => Date.now());
+
+	if (!hasSwitcher()) return;
 	let pendingRetry = false;
 	let retriesThisPrompt = 0;
+	let preferredModel: RegisteredModel | undefined;
 
-	// Before each new prompt, go back to the most preferred account that has usage left.
-	pi.on("before_agent_start", async () => {
+	async function applySonnetFallback(
+		context: ExtensionContext,
+		currentModel: RegisteredModel | undefined,
+		targetAccount: string,
+	): Promise<RegisteredModel | undefined> {
+		if (!currentModel) return undefined;
+		const sonnet = findSonnetModel(
+			currentModel.provider,
+			(provider, modelId) => context.modelRegistry.find(provider, modelId),
+			() => context.modelRegistry.getAll(),
+		);
+		if (!sonnet) return undefined;
+		if (targetAccount !== activeAccount(authPath)) switchAccount(targetAccount);
+		if (!(await pi.setModel(sonnet))) return undefined;
+		if (!preferredModel) preferredModel = currentModel;
+		return sonnet;
+	}
+
+	// Before each new prompt, restore preferredModel if possible or select the best account.
+	pi.on("before_agent_start", async (_event, context) => {
 		if (pendingRetry) return;
-		const s = loadState();
-		const best = ORDER.find((n) => available(s, n));
-		if (best && best !== activeAccount()) switchTo(best);
+		const state = loadState(statePath);
+		const now = getNow();
+		const active = activeAccount(authPath);
+
+		if (preferredModel) {
+			const restoreTarget = selectBestTarget(state, order, modelFamily(preferredModel.id), now);
+			if (restoreTarget && !restoreTarget.downgradeToSonnet) {
+				if (restoreTarget.account !== active) switchAccount(restoreTarget.account);
+				if (await pi.setModel(preferredModel)) {
+					const restoredId = preferredModel.id;
+					preferredModel = undefined;
+					context.ui.notify(`Restored ${restoredId} on account '${restoreTarget.account}'.`, "info");
+				}
+				return;
+			}
+		}
+
+		const currentModel = context.model;
+		const target = selectBestTarget(state, order, modelFamily(currentModel?.id), now);
+		if (!target) return;
+
+		if (target.downgradeToSonnet) {
+			const sonnet = await applySonnetFallback(context, currentModel, target.account);
+			if (sonnet) {
+				context.ui.notify(
+					`No account available for ${currentModel!.id}; switched to ${sonnet.id} on '${target.account}'.`,
+					"warning",
+				);
+			}
+			return;
+		}
+
+		if (target.account !== active) switchAccount(target.account);
 	});
 
-	pi.on("agent_end", async (event, ctx) => {
-		const last = [...event.messages].reverse().find((m: any) => m.role === "assistant") as any;
+	pi.on("agent_end", async (event, context) => {
+		const last = [...event.messages].reverse().find((message: any) => message.role === "assistant") as any;
 		if (!last || last.stopReason !== "error" || !LIMIT_RE.test(last.errorMessage ?? "")) {
 			retriesThisPrompt = 0;
 			return;
 		}
-		const s = loadState();
-		const current = activeAccount() ?? ORDER[0];
-		s.limitedUntil[current] = parseReset(last.errorMessage);
-		saveState(s);
-		const next = ORDER.find((n) => n !== current && available(s, n));
-		if (!next || retriesThisPrompt >= ORDER.length - 1) {
-			ctx.ui.notify("All Claude accounts are at their usage limit.", "error");
+		const state = loadState(statePath);
+		const now = getNow();
+		const currentAccount = activeAccount(authPath) ?? order[0];
+		const currentModel =
+			context.model ??
+			(last.provider && last.model
+				? context.modelRegistry?.find(last.provider, last.model)
+				: undefined);
+		const currentModelId = currentModel?.id ?? last.model;
+		const scope = parseLimitScope(last.errorMessage, currentModelId);
+		const limitKey = scope === "all" ? currentAccount : `${currentAccount}:${scope}`;
+		state.limitedUntil[limitKey] = parseReset(last.errorMessage, now);
+		saveState(statePath, state);
+
+		const target = selectBestTarget(state, order, modelFamily(currentModelId), now, currentAccount);
+		if (!target || retriesThisPrompt >= order.length * 2 - 1) {
+			context.ui.notify("All Claude accounts are at their usage limit.", "error");
 			return;
 		}
-		switchTo(next);
+
+		if (target.downgradeToSonnet) {
+			const sonnet = await applySonnetFallback(context, currentModel, target.account);
+			if (!sonnet) {
+				context.ui.notify("All Claude accounts are at their usage limit.", "error");
+				return;
+			}
+			retriesThisPrompt++;
+			pendingRetry = true;
+			context.ui.notify(
+				`No account has ${currentModel!.id} available; fell back to ${sonnet.id} on '${target.account}'.`,
+				"warning",
+			);
+			return;
+		}
+
+		if (target.account !== activeAccount(authPath)) switchAccount(target.account);
 		retriesThisPrompt++;
 		pendingRetry = true;
-		ctx.ui.notify(`Claude account '${current}' hit its limit; switched to '${next}'.`, "warning");
+		const scopeLabel = scope === "all" ? "" : `${scope} `;
+		context.ui.notify(`Claude account '${currentAccount}' hit its ${scopeLabel}limit; switched to '${target.account}'.`, "warning");
 	});
 
 	pi.on("agent_settled", async (event) => {
-		if (!pendingRetry) return;
+		if (!pendingRetry) {
+			retriesThisPrompt = 0;
+			return;
+		}
 		pendingRetry = false;
-		if (event.aborted) return;
+		if (event.aborted) {
+			retriesThisPrompt = 0;
+			return;
+		}
 		pi.sendUserMessage("Continue exactly where you left off.");
 	});
 }
