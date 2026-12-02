@@ -139,7 +139,8 @@ export function parseReset(errorMessage: string, now: number = Date.now()): numb
 			if (now - resetDate.getTime() > 7 * 86_400_000) {
 				resetDate.setFullYear(year + 1, monthIndex, day);
 			}
-			return resetDate.getTime() + RESET_SAFETY_BUFFER_MS;
+			const resetAt = resetDate.getTime() + RESET_SAFETY_BUFFER_MS;
+			return resetAt <= now ? now + FALLBACK_COOLDOWN_MS : resetAt;
 		}
 	}
 
@@ -200,7 +201,7 @@ const PREFERRED_SONNET_IDS = [
 ] as const;
 
 function sonnetVersionTuple(id: string): [number, number, number] {
-	const match = id.match(/^claude-sonnet-(\d+)(?:-(\d{1,3}))?/);
+	const match = id.match(/^claude-sonnet-(\d+)(?:-(\d{1,3})(?!\d))?/);
 	if (!match) return [0, 0, 0];
 	const nonDatedPriority = /-20\d{6}$/.test(id) ? 0 : 1;
 	return [Number(match[1]), Number(match[2] ?? 0), nonDatedPriority];
@@ -245,6 +246,7 @@ export default function accountFailover(pi: ExtensionAPI, options: FailoverOptio
 	let pendingRetry = false;
 	let retriesThisPrompt = 0;
 	let preferredModel: RegisteredModel | undefined;
+	let fallbackModel: RegisteredModel | undefined;
 
 	async function applySonnetFallback(
 		context: ExtensionContext,
@@ -261,12 +263,22 @@ export default function accountFailover(pi: ExtensionAPI, options: FailoverOptio
 		if (targetAccount !== activeAccount(authPath)) switchAccount(targetAccount);
 		if (!(await pi.setModel(sonnet))) return undefined;
 		if (!preferredModel) preferredModel = currentModel;
+		fallbackModel = sonnet;
 		return sonnet;
 	}
 
 	// Before each new prompt, restore preferredModel if possible or select the best account.
 	pi.on("before_agent_start", async (_event, context) => {
 		if (pendingRetry) return;
+		if (
+			preferredModel &&
+			fallbackModel &&
+			(context.model?.provider !== fallbackModel.provider || context.model?.id !== fallbackModel.id)
+		) {
+			preferredModel = undefined;
+			fallbackModel = undefined;
+		}
+		if (context.model?.provider !== "claude-bridge") return;
 		const state = loadState(statePath);
 		const now = getNow();
 		const active = activeAccount(authPath);
@@ -278,6 +290,7 @@ export default function accountFailover(pi: ExtensionAPI, options: FailoverOptio
 				if (await pi.setModel(preferredModel)) {
 					const restoredId = preferredModel.id;
 					preferredModel = undefined;
+					fallbackModel = undefined;
 					context.ui.notify(`Restored ${restoredId} on account '${restoreTarget.account}'.`, "info");
 				}
 				return;
@@ -304,7 +317,8 @@ export default function accountFailover(pi: ExtensionAPI, options: FailoverOptio
 
 	pi.on("agent_end", async (event, context) => {
 		const last = [...event.messages].reverse().find((message: any) => message.role === "assistant") as any;
-		if (!last || last.stopReason !== "error" || !LIMIT_RE.test(last.errorMessage ?? "")) {
+		const provider = last?.provider ?? context.model?.provider;
+		if (!last || last.stopReason !== "error" || !LIMIT_RE.test(last.errorMessage ?? "") || provider !== "claude-bridge") {
 			retriesThisPrompt = 0;
 			return;
 		}
@@ -312,10 +326,8 @@ export default function accountFailover(pi: ExtensionAPI, options: FailoverOptio
 		const now = getNow();
 		const currentAccount = activeAccount(authPath) ?? order[0];
 		const currentModel =
-			context.model ??
-			(last.provider && last.model
-				? context.modelRegistry?.find(last.provider, last.model)
-				: undefined);
+			(last.provider && last.model ? context.modelRegistry?.find(last.provider, last.model) : undefined) ??
+			(context.model?.provider === "claude-bridge" ? context.model : undefined);
 		const currentModelId = currentModel?.id ?? last.model;
 		const scope = parseLimitScope(last.errorMessage, currentModelId);
 		const limitKey = scope === "all" ? currentAccount : `${currentAccount}:${scope}`;

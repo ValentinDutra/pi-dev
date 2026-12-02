@@ -106,9 +106,10 @@ describe("parseReset", () => {
 		);
 	});
 
-	it("falls back to 30m cooldown when no reset time is found", () => {
+	it("falls back to 30m cooldown when no reset time is found or explicit date is already past", () => {
 		const now = new Date(2026, 11, 2, 14, 0, 0).getTime();
 		assert.equal(parseReset("Claude quota exceeded — rate limit", now), now + 30 * 60_000);
+		assert.equal(parseReset("You've hit your limit · resets Dec 2, 5am", now), now + 30 * 60_000);
 	});
 });
 
@@ -207,7 +208,8 @@ describe("findSonnetModel", () => {
 		const models = [
 			{ provider: "anthropic", id: "claude-sonnet-6" },
 			{ provider: "claude-bridge", id: "claude-sonnet-3-7" },
-			{ provider: "claude-bridge", id: "claude-sonnet-6" },
+			{ provider: "claude-bridge", id: "claude-sonnet-4-20250514" },
+			{ provider: "claude-bridge", id: "claude-sonnet-4-8" },
 			{ provider: "claude-bridge", id: "claude-opus-5-5" },
 		];
 		const found = findSonnetModel(
@@ -215,7 +217,7 @@ describe("findSonnetModel", () => {
 			() => undefined,
 			() => models,
 		);
-		assert.deepEqual(found, { provider: "claude-bridge", id: "claude-sonnet-6" });
+		assert.deepEqual(found, { provider: "claude-bridge", id: "claude-sonnet-4-8" });
 		assert.equal(findSonnetModel("openai", () => undefined, () => models), undefined);
 	});
 });
@@ -238,6 +240,7 @@ function createHarness(
 	const models: FakeModel[] = [
 		{ provider: "claude-bridge", id: "claude-opus-5-5" },
 		{ provider: "claude-bridge", id: "claude-sonnet-5-5" },
+		{ provider: "anthropic", id: "claude-sonnet-4-5" },
 	];
 
 	const writeAccount = (account: string) => {
@@ -453,6 +456,59 @@ describe("account-failover hooks", () => {
 			await harness.emit("agent_end", opusError);
 			await harness.emit("agent_settled", { aborted: false });
 			assert.equal(harness.sentMessages.length, 2);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("ignores non-claude-bridge models in before_agent_start and agent_end", async () => {
+		const harness = createHarness("personal");
+		try {
+			harness.context.model = { provider: "anthropic", id: "claude-opus-4-5" };
+			harness.writeState({
+				limitedUntil: { "team:opus": harness.now + 3_600_000, "personal:opus": harness.now + 3_600_000 },
+			});
+
+			await harness.emit("before_agent_start");
+			await harness.emit("agent_end", {
+				messages: [
+					{
+						role: "assistant",
+						provider: "anthropic",
+						model: "claude-opus-4-5",
+						stopReason: "error",
+						errorMessage: "Claude quota exceeded — rate limit (five_hour) — resets 5:00:00 PM: hit limit",
+					},
+				],
+			});
+			await harness.emit("agent_settled", { aborted: false });
+
+			assert.equal(harness.readState().limitedUntil.personal, undefined);
+			assert.deepEqual(harness.switches, []);
+			assert.deepEqual(harness.modelChanges, []);
+			assert.deepEqual(harness.sentMessages, []);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("clears preferredModel when the user manually switches away from the fallback model", async () => {
+		const harness = createHarness("team");
+		try {
+			harness.writeState({
+				limitedUntil: { "team:opus": harness.now + 3_600_000, "personal:opus": harness.now + 3_600_000 },
+			});
+
+			await harness.emit("before_agent_start");
+			assert.equal(harness.context.model?.id, "claude-sonnet-5-5");
+
+			// User manually switches to another model.
+			harness.context.model = { provider: "claude-bridge", id: "claude-haiku-5-5" };
+			harness.setNow(harness.now + 3_600_000);
+			await harness.emit("before_agent_start");
+
+			assert.equal(harness.context.model?.id, "claude-haiku-5-5");
+			assert.deepEqual(harness.modelChanges, ["claude-sonnet-5-5"]);
 		} finally {
 			harness.cleanup();
 		}
