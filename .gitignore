@@ -21,3 +21,5 @@ cc-cli-logs/
 web-search-cache/
 .english-coach-state/
 node_modules/
+__pycache__/
+*.pyc
