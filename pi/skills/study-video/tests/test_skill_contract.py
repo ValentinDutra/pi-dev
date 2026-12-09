@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[4]
+INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-study-video.sh"
 SKILL_FILE = SKILL_DIR / "SKILL.md"
 VALID_SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MARKDOWN_LINK_PATTERN = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
@@ -74,6 +78,39 @@ class TestSkillContract(unittest.TestCase):
                 resolved_path.is_file(),
                 f"Local link {relative_target!r} in SKILL.md does not exist at {resolved_path}.",
             )
+
+    def test_installer_copies_skill_to_pi_and_bb_excluding_tests_and_pycache(self) -> None:
+        self.assertTrue(INSTALL_SCRIPT.is_file(), f"Missing {INSTALL_SCRIPT}")
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            pi_skills_dir = Path(temporary_directory) / "pi-skills"
+            bb_skills_dir = Path(temporary_directory) / "bb-skills"
+            stale_file = pi_skills_dir / "study-video" / "stale.txt"
+            stale_file.parent.mkdir(parents=True)
+            stale_file.write_text("remove me", encoding="utf-8")
+
+            command = [
+                str(INSTALL_SCRIPT),
+                "--pi-dir",
+                str(pi_skills_dir),
+                "--bb-dir",
+                str(bb_skills_dir),
+            ]
+            for _ in range(2):
+                completed = subprocess.run(command, capture_output=True, text=True, check=False)
+                self.assertEqual(
+                    completed.returncode,
+                    0,
+                    f"Installer failed: {completed.stderr or completed.stdout}",
+                )
+
+            self.assertFalse(stale_file.exists(), "Installer should remove stale files on sync.")
+            for destination_root in (pi_skills_dir, bb_skills_dir):
+                installed_dir = destination_root / "study-video"
+                self.assertTrue((installed_dir / "SKILL.md").is_file())
+                self.assertTrue((installed_dir / "references" / "scene-template.md").is_file())
+                self.assertTrue((installed_dir / "scripts" / "generate_voice.py").is_file())
+                self.assertFalse((installed_dir / "tests").exists())
+                self.assertFalse((installed_dir / "scripts" / "__pycache__").exists())
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ pi-dev/
 │   ├── web-search.json     # Web search provider routing
 │   ├── i-have-adhd.json    # ADHD communication mode always enabled
 │   ├── agents/             # implementer, reviewer, simplify-reviewer
-│   ├── skills/             # grilling, plan, review-plan, implement, create-pr, finish, ...
+│   ├── skills/             # grilling, plan, review-plan, implement, create-pr, finish, study-video, ...
 │   ├── prompts/            # tdd-1..6, explore, simplify, review-tests, session-retro, ...
 │   ├── extensions/         # english-coach, bash-minimal, read-minimal, cockpit, plan-usage, ...
 │   ├── patches/            # Advisor notice patch for pi-claude-bridge
@@ -27,7 +27,8 @@ pi-dev/
 │       └── skills.json     # Shared skill paths
 ├── shared-skills/          # Shared skills from ~/.agents/skills/ (domain-modeling, prototype, research, wayfinder)
 └── scripts/
-    └── sync.sh             # Syncs this repo from ~/.pi/agent/, ~/.gemini/, and ~/.agents/skills/
+    ├── sync.sh                 # Syncs this repo from ~/.pi/agent/, ~/.gemini/, and ~/.agents/skills/
+    └── install-study-video.sh  # Installs pi/skills/study-video/ to ~/.pi/agent/skills/ and ~/.bb/skills/
 ```
 
 ## How the Workflow Works
@@ -43,6 +44,16 @@ The main session orchestrates, plans, and reviews, and **never edits repository 
    - `simplify-reviewer` (read-only: checks whether the solution is the simplest one possible).
 5. **`/skill:create-pr`** — opens a draft PR assigned to `@me`.
 6. **`/skill:finish`** — turns repeated mistakes into deterministic project checks, removes the worktree, logs hours, and deletes the plan.
+
+## Installing the `study-video` Skill (Pi + BB)
+
+`pi/skills/study-video/` packages the 3Blue1Brown-style HyperFrames + Edge Neural TTS explainer workflow (`SKILL.md`, `references/scene-template.md`, and `scripts/generate_voice.py`). Install or update it in both `~/.pi/agent/skills/study-video/` and `~/.bb/skills/study-video/`:
+
+```bash
+./scripts/install-study-video.sh
+```
+
+Override either destination with `--pi-dir <path>` or `--bb-dir <path>`.
 
 ## Syncing Local Changes
 
