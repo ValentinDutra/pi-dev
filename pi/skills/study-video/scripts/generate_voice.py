@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -109,6 +110,7 @@ def _normalize_to_wav(
     clip_id: str,
     runner: Callable[..., subprocess.CompletedProcess[str]],
 ) -> None:
+    temporary_wav_path = wav_path.with_name(f"{clip_id}.tmp.wav")
     command = [
         "ffmpeg",
         "-y",
@@ -120,17 +122,17 @@ def _normalize_to_wav(
         "44100",
         "-ac",
         "1",
-        str(wav_path),
+        str(temporary_wav_path),
     ]
     try:
         completed = runner(command, capture_output=True, text=True, check=False)
+        if completed.returncode != 0:
+            error_detail = (completed.stderr or completed.stdout or f"exit code {completed.returncode}").strip()
+            raise RuntimeError(f"ffmpeg failed for clip {clip_id!r}: {error_detail}")
+        os.replace(temporary_wav_path, wav_path)
     finally:
         raw_mp3_path.unlink(missing_ok=True)
-
-    if completed.returncode != 0:
-        wav_path.unlink(missing_ok=True)
-        error_detail = (completed.stderr or completed.stdout or f"exit code {completed.returncode}").strip()
-        raise RuntimeError(f"ffmpeg failed for clip {clip_id!r}: {error_detail}")
+        temporary_wav_path.unlink(missing_ok=True)
 
 
 def _probe_duration(
@@ -170,6 +172,7 @@ def generate_voice_clips(
     voice: str = DEFAULT_VOICE,
     rate: str = DEFAULT_RATE,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+    force: bool = False,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> list[TimedLine]:
@@ -181,7 +184,7 @@ def generate_voice_clips(
 
     for line in lines:
         wav_path = out_dir / f"{line.clip_id}.wav"
-        has_existing_clip = wav_path.is_file() and wav_path.stat().st_size > 0
+        has_existing_clip = not force and wav_path.is_file() and wav_path.stat().st_size > 0
         if not has_existing_clip:
             raw_mp3_path = out_dir / f"{line.clip_id}_raw.mp3"
             _synthesize_mp3(
@@ -233,6 +236,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for WAV clips and timings.json.")
     parser.add_argument("--voice", default=DEFAULT_VOICE, help="Edge TTS voice name (default: %(default)s).")
     parser.add_argument("--rate", default=DEFAULT_RATE, help="Edge TTS speaking rate (default: %(default)s).")
+    parser.add_argument("--force", action="store_true", help="Regenerate existing non-empty WAV clips.")
     return parser
 
 
@@ -250,6 +254,7 @@ def main(
         arguments.out_dir,
         voice=arguments.voice,
         rate=arguments.rate,
+        force=arguments.force,
         runner=runner,
         sleep_fn=sleep_fn,
     )

@@ -27,7 +27,7 @@ Generate and measure voice audio before writing scene timelines:
      --voice en-US-AndrewMultilingualNeural \
      --rate -4%
    ```
-   Re-running skips existing non-empty `.wav` clips and refreshes `assets/voice/timings.json`.
+   Re-running skips existing non-empty `.wav` clips and refreshes `assets/voice/timings.json`; pass `--force` to regenerate clips after editing narration text.
 3. Compute every scene's `data-start`, `data-duration` (clip sum + `0.4s` pauses), `<audio>` offsets, and GSAP cues directly from `timings.json`.
 
 ## 3. Visual Contract

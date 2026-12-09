@@ -6,50 +6,12 @@ SKILL_SOURCE="$REPO_ROOT/pi/skills/study-video"
 PI_SKILLS_DIR="$HOME/.pi/agent/skills"
 BB_SKILLS_DIR="$HOME/.bb/skills"
 
-usage() {
-  cat <<'EOF'
-Usage: ./scripts/install-study-video.sh [--pi-dir <path>] [--bb-dir <path>]
-
-Installs the study-video skill to Pi (~/.pi/agent/skills/study-video) and BB
-(~/.bb/skills/study-video), excluding tests/, __pycache__/, and .DS_Store.
-EOF
-}
-
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --pi-dir)
-      if [ "$#" -lt 2 ]; then
-        echo "Error: --pi-dir requires a path argument" >&2
-        exit 1
-      fi
-      PI_SKILLS_DIR="$2"
-      shift 2
-      ;;
-    --pi-dir=*)
-      PI_SKILLS_DIR="${1#*=}"
-      shift
-      ;;
-    --bb-dir)
-      if [ "$#" -lt 2 ]; then
-        echo "Error: --bb-dir requires a path argument" >&2
-        exit 1
-      fi
-      BB_SKILLS_DIR="$2"
-      shift 2
-      ;;
-    --bb-dir=*)
-      BB_SKILLS_DIR="${1#*=}"
-      shift
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      echo "Error: unknown argument: $1" >&2
-      usage >&2
-      exit 1
-      ;;
+    --pi-dir) PI_SKILLS_DIR="${2:?--pi-dir requires a path}"; shift 2 ;;
+    --bb-dir) BB_SKILLS_DIR="${2:?--bb-dir requires a path}"; shift 2 ;;
+    -h|--help) echo "Usage: $0 [--pi-dir <path>] [--bb-dir <path>]"; exit 0 ;;
+    *) echo "Error: unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 

@@ -4,18 +4,18 @@ Copy-paste starting points for 3Blue1Brown-style HyperFrames explainer videos (1
 
 ## Palette & Typography
 
-| Role | Token | Value |
-| --- | --- | --- |
-| Background | `--bg-canvas` | `#0b1020` |
-| Surface card | `--bg-surface` | `#121a30` |
-| Grid lines | `--grid-line` | `#1b2540` |
-| Primary ink | `--ink-primary` | `#eef2ff` |
-| Secondary ink | `--ink-muted` | `#a9b7d6` |
-| Primary accent (Blue) | `--accent-blue` | `#58c4dd` |
-| Highlight (Yellow) | `--accent-yellow` | `#f7d060` |
-| Positive / Result (Green) | `--accent-green` | `#83c167` |
-| Warning / Contrast (Coral) | `--accent-coral` | `#fc6255` |
-| Secondary accent (Purple) | `--accent-purple` | `#9a72ac` |
+| Role | Value |
+| --- | --- |
+| Background | `#0b1020` |
+| Surface card | `#121a30` |
+| Grid lines | `#1b2540` |
+| Primary ink | `#eef2ff` |
+| Secondary ink | `#a9b7d6` |
+| Primary accent (Blue) | `#58c4dd` |
+| Highlight (Yellow) | `#f7d060` |
+| Positive / Result (Green) | `#83c167` |
+| Warning / Contrast (Coral) | `#fc6255` |
+| Secondary accent (Purple) | `#9a72ac` |
 
 ### Bundled HyperFrames Fonts & `>= 28px` Text Floor
 
@@ -34,12 +34,7 @@ Only use HyperFrames bundled fonts (resolved by name without extra downloads):
 
 ```html
 <!doctype html>
-<html
-  lang="en"
-  data-composition-variables='[
-    {"id":"video_title","type":"string","label":"Video Title","default":"How Attention Weights Work"}
-  ]'
->
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>Study Video</title>
@@ -204,7 +199,7 @@ Contract reminders:
     <div id="s1-bg"></div>
 
     <header id="s1-header">
-      <h1 id="s1-title" data-var-text="video_title">How Attention Weights Work</h1>
+      <h1 id="s1-title">How Attention Weights Work</h1>
       <span id="s1-badge">01 / INTUITION</span>
     </header>
 

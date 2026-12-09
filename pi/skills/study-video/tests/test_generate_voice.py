@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
@@ -14,8 +15,51 @@ if str(SCRIPTS_DIR) not in sys.path:
 import generate_voice
 
 
-def _completed(command: list[str], returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
+def _completed(
+    command: list[str],
+    returncode: int = 0,
+    stdout: str = "",
+    stderr: str = "",
+) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(args=command, returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def _make_runner(
+    *,
+    recorded_commands: list[list[str]] | None = None,
+    durations: dict[str, str] | None = None,
+    default_duration: str = "2.5\n",
+    edge_tts_failures: int = 0,
+    fail_ffmpeg: bool = False,
+    wav_bytes: bytes = b"fake-wav",
+) -> Callable[..., subprocess.CompletedProcess[str]]:
+    remaining_edge_failures = edge_tts_failures
+    duration_map = durations or {}
+
+    def runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        nonlocal remaining_edge_failures
+        if recorded_commands is not None:
+            recorded_commands.append(list(command))
+        executable = command[0]
+        if executable == "uvx":
+            if remaining_edge_failures > 0:
+                remaining_edge_failures -= 1
+                return _completed(command, returncode=1, stderr="transient 503")
+            raw_mp3_path = Path(command[command.index("--write-media") + 1])
+            raw_mp3_path.write_bytes(b"fake-mp3")
+            return _completed(command)
+        if executable == "ffmpeg":
+            output_path = Path(command[-1])
+            output_path.write_bytes(wav_bytes)
+            if fail_ffmpeg:
+                return _completed(command, returncode=1, stderr="ffmpeg encode error")
+            return _completed(command)
+        if executable == "ffprobe":
+            probed_name = Path(command[-1]).name
+            return _completed(command, stdout=duration_map.get(probed_name, default_duration))
+        raise AssertionError(f"Unexpected command: {command}")
+
+    return runner
 
 
 class TestLoadLines(unittest.TestCase):
@@ -42,51 +86,24 @@ class TestLoadLines(unittest.TestCase):
                 ],
             )
 
-    def test_rejects_empty_list(self) -> None:
+    def test_rejects_invalid_manifests(self) -> None:
+        cases = [
+            ("empty list", [], "non-empty"),
+            ("invalid id", [{"id": "../escape", "text": "Valid text"}], "id"),
+            (
+                "duplicate id",
+                [{"id": "v1_01", "text": "First"}, {"id": "v1_01", "text": "Second"}],
+                "duplicate",
+            ),
+            ("empty text", [{"id": "v1_01", "text": "   "}], "text"),
+        ]
         with tempfile.TemporaryDirectory() as temporary_directory:
             manifest_path = Path(temporary_directory) / "manifest.json"
-            manifest_path.write_text("[]", encoding="utf-8")
-
-            with self.assertRaisesRegex(ValueError, "non-empty"):
-                generate_voice.load_lines(manifest_path)
-
-    def test_rejects_invalid_clip_id(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            manifest_path = Path(temporary_directory) / "manifest.json"
-            manifest_path.write_text(
-                json.dumps([{"id": "../escape", "text": "Valid text"}]),
-                encoding="utf-8",
-            )
-
-            with self.assertRaisesRegex(ValueError, "id"):
-                generate_voice.load_lines(manifest_path)
-
-    def test_rejects_duplicate_clip_id(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            manifest_path = Path(temporary_directory) / "manifest.json"
-            manifest_path.write_text(
-                json.dumps(
-                    [
-                        {"id": "v1_01", "text": "First"},
-                        {"id": "v1_01", "text": "Second"},
-                    ]
-                ),
-                encoding="utf-8",
-            )
-
-            with self.assertRaisesRegex(ValueError, "duplicate"):
-                generate_voice.load_lines(manifest_path)
-
-    def test_rejects_empty_text(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            manifest_path = Path(temporary_directory) / "manifest.json"
-            manifest_path.write_text(
-                json.dumps([{"id": "v1_01", "text": "   "}]),
-                encoding="utf-8",
-            )
-
-            with self.assertRaisesRegex(ValueError, "text"):
-                generate_voice.load_lines(manifest_path)
+            for label, payload, expected_error in cases:
+                with self.subTest(case=label):
+                    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, expected_error):
+                        generate_voice.load_lines(manifest_path)
 
 
 class TestGenerateVoiceClips(unittest.TestCase):
@@ -95,28 +112,13 @@ class TestGenerateVoiceClips(unittest.TestCase):
             output_dir = Path(temporary_directory) / "voice"
             recorded_commands: list[list[str]] = []
 
-            def fake_runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                recorded_commands.append(list(command))
-                executable = command[0]
-                if executable == "uvx":
-                    raw_mp3_path = Path(command[command.index("--write-media") + 1])
-                    raw_mp3_path.write_bytes(b"fake-mp3")
-                    return _completed(command)
-                if executable == "ffmpeg":
-                    wav_path = Path(command[-1])
-                    wav_path.write_bytes(b"fake-wav")
-                    return _completed(command)
-                if executable == "ffprobe":
-                    return _completed(command, stdout="3.45678\n")
-                raise AssertionError(f"Unexpected command: {command}")
-
             lines = [generate_voice.VoiceLine(clip_id="v1_01", text="Vectors scale space.")]
             timed_lines = generate_voice.generate_voice_clips(
                 lines,
                 output_dir,
                 voice="es-ES-AlvaroNeural",
                 rate="-2%",
-                runner=fake_runner,
+                runner=_make_runner(recorded_commands=recorded_commands, default_duration="3.45678\n"),
                 sleep_fn=lambda _: None,
             )
 
@@ -145,7 +147,9 @@ class TestGenerateVoiceClips(unittest.TestCase):
             )
             self.assertIn("44100", recorded_commands[1])
             self.assertIn("1", recorded_commands[1])
+            self.assertEqual(recorded_commands[1][-1], str(output_dir / "v1_01.tmp.wav"))
             self.assertFalse((output_dir / "v1_01_raw.mp3").exists())
+            self.assertFalse((output_dir / "v1_01.tmp.wav").exists())
             self.assertTrue((output_dir / "v1_01.wav").exists())
 
             timings_payload = json.loads((output_dir / "timings.json").read_text(encoding="utf-8"))
@@ -162,20 +166,6 @@ class TestGenerateVoiceClips(unittest.TestCase):
             (output_dir / "v1_02.wav").write_bytes(b"")
             recorded_commands: list[list[str]] = []
 
-            def fake_runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                recorded_commands.append(list(command))
-                executable = command[0]
-                if executable == "uvx":
-                    Path(command[command.index("--write-media") + 1]).write_bytes(b"mp3")
-                    return _completed(command)
-                if executable == "ffmpeg":
-                    Path(command[-1]).write_bytes(b"wav")
-                    return _completed(command)
-                if executable == "ffprobe":
-                    duration = "2.1004\n" if command[-1].endswith("v1_01.wav") else "4.9996\n"
-                    return _completed(command, stdout=duration)
-                raise AssertionError(f"Unexpected command: {command}")
-
             lines = [
                 generate_voice.VoiceLine(clip_id="v1_01", text="Cached line."),
                 generate_voice.VoiceLine(clip_id="v1_02", text="Empty file must regenerate."),
@@ -183,7 +173,10 @@ class TestGenerateVoiceClips(unittest.TestCase):
             timed_lines = generate_voice.generate_voice_clips(
                 lines,
                 output_dir,
-                runner=fake_runner,
+                runner=_make_runner(
+                    recorded_commands=recorded_commands,
+                    durations={"v1_01.wav": "2.1004\n", "v1_02.wav": "4.9996\n"},
+                ),
                 sleep_fn=lambda _: None,
             )
 
@@ -202,34 +195,23 @@ class TestGenerateVoiceClips(unittest.TestCase):
     def test_retries_edge_tts_with_linear_backoff_and_succeeds(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             output_dir = Path(temporary_directory) / "voice"
-            edge_tts_attempts = 0
+            recorded_commands: list[list[str]] = []
             sleeps: list[float] = []
-
-            def fake_runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                nonlocal edge_tts_attempts
-                executable = command[0]
-                if executable == "uvx":
-                    edge_tts_attempts += 1
-                    if edge_tts_attempts < 3:
-                        return _completed(command, returncode=1, stderr="transient 503")
-                    Path(command[command.index("--write-media") + 1]).write_bytes(b"mp3")
-                    return _completed(command)
-                if executable == "ffmpeg":
-                    Path(command[-1]).write_bytes(b"wav")
-                    return _completed(command)
-                if executable == "ffprobe":
-                    return _completed(command, stdout="1.25\n")
-                raise AssertionError(f"Unexpected command: {command}")
 
             timed_lines = generate_voice.generate_voice_clips(
                 [generate_voice.VoiceLine(clip_id="v1_01", text="Retry me.")],
                 output_dir,
                 max_attempts=4,
-                runner=fake_runner,
+                runner=_make_runner(
+                    recorded_commands=recorded_commands,
+                    edge_tts_failures=2,
+                    default_duration="1.25\n",
+                ),
                 sleep_fn=sleeps.append,
             )
 
-            self.assertEqual(edge_tts_attempts, 3)
+            edge_tts_calls = [command for command in recorded_commands if command[0] == "uvx"]
+            self.assertEqual(len(edge_tts_calls), 3)
             self.assertEqual(sleeps, [2, 4])
             self.assertEqual(timed_lines[0].duration, 1.25)
 
@@ -238,19 +220,52 @@ class TestGenerateVoiceClips(unittest.TestCase):
             output_dir = Path(temporary_directory) / "voice"
             sleeps: list[float] = []
 
-            def fake_runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                return _completed(command, returncode=1, stderr="network down")
-
             with self.assertRaisesRegex(RuntimeError, "v1_01"):
                 generate_voice.generate_voice_clips(
                     [generate_voice.VoiceLine(clip_id="v1_01", text="Will fail.")],
                     output_dir,
                     max_attempts=3,
-                    runner=fake_runner,
+                    runner=_make_runner(edge_tts_failures=5),
                     sleep_fn=sleeps.append,
                 )
 
             self.assertEqual(sleeps, [2, 4])
+
+    def test_force_regenerates_existing_wav_atomically_and_cleans_tmp_on_ffmpeg_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            manifest_path = Path(temporary_directory) / "manifest.json"
+            manifest_path.write_text(
+                json.dumps([{"id": "v1_01", "text": "Updated narration."}]),
+                encoding="utf-8",
+            )
+            output_dir = Path(temporary_directory) / "voice"
+            output_dir.mkdir(parents=True)
+            wav_path = output_dir / "v1_01.wav"
+            wav_path.write_bytes(b"old-audio")
+
+            recorded_commands: list[list[str]] = []
+            exit_code = generate_voice.main(
+                ["--lines", str(manifest_path), "--out-dir", str(output_dir), "--force"],
+                runner=_make_runner(recorded_commands=recorded_commands, wav_bytes=b"new-audio"),
+                sleep_fn=lambda _: None,
+            )
+
+            self.assertEqual(exit_code, 0)
+            self.assertEqual([command[0] for command in recorded_commands], ["uvx", "ffmpeg", "ffprobe"])
+            self.assertEqual(wav_path.read_bytes(), b"new-audio")
+            self.assertFalse((output_dir / "v1_01.tmp.wav").exists())
+
+            with self.assertRaisesRegex(RuntimeError, "ffmpeg"):
+                generate_voice.generate_voice_clips(
+                    [generate_voice.VoiceLine(clip_id="v1_01", text="Will fail in ffmpeg.")],
+                    output_dir,
+                    force=True,
+                    runner=_make_runner(fail_ffmpeg=True, wav_bytes=b"partial-corrupt"),
+                    sleep_fn=lambda _: None,
+                )
+
+            self.assertFalse((output_dir / "v1_01.tmp.wav").exists())
+            self.assertEqual(wav_path.read_bytes(), b"new-audio")
 
     def test_cli_main_parses_arguments_and_runs_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -260,17 +275,6 @@ class TestGenerateVoiceClips(unittest.TestCase):
                 encoding="utf-8",
             )
             output_dir = Path(temporary_directory) / "out"
-
-            def fake_runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                if command[0] == "uvx":
-                    Path(command[command.index("--write-media") + 1]).write_bytes(b"mp3")
-                    return _completed(command)
-                if command[0] == "ffmpeg":
-                    Path(command[-1]).write_bytes(b"wav")
-                    return _completed(command)
-                if command[0] == "ffprobe":
-                    return _completed(command, stdout="2.5\n")
-                raise AssertionError(f"Unexpected command: {command}")
 
             exit_code = generate_voice.main(
                 [
@@ -283,7 +287,7 @@ class TestGenerateVoiceClips(unittest.TestCase):
                     "--rate",
                     "-4%",
                 ],
-                runner=fake_runner,
+                runner=_make_runner(default_duration="2.5\n"),
                 sleep_fn=lambda _: None,
             )
 
